@@ -1,0 +1,9 @@
+openai>=1.30.0
+faster-whisper>=1.0.0
+pyst2>=0.5.0
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+python-dotenv>=1.0.0
+requests>=2.31.0
+piper-tts>=1.6.0
+edge-tts>=7.0.0
