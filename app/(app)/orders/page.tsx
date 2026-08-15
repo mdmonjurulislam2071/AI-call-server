@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -19,6 +19,7 @@ import {
   Headphones,
   Ban,
   User,
+  RefreshCw,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -28,18 +29,24 @@ import { Toast } from "@/components/ui/Toast";
 import { Pagination } from "@/components/ui/Pagination";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { OrderStatCard } from "@/components/orders/OrderStatCard";
-import { orderListStats, orderRows, orderDetails } from "@/lib/orders-list-mock";
+import { orderListStats, orderRows as mockOrderRows, orderDetails as mockOrderDetails } from "@/lib/orders-list-mock";
 import { customerRows } from "@/lib/customers-list-mock";
 import { useToast } from "@/lib/useToast";
 import { usePagination } from "@/lib/usePagination";
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 10;
 
-const statusTone = { Delivered: "green", Processing: "amber", Cancelled: "red" } as const;
+const statusTone: Record<string, "green" | "amber" | "red"> = {
+  Delivered: "green",
+  Confirmed: "green",
+  Processing: "amber",
+  Calling: "amber",
+  Cancelled: "red",
+};
 
 const STATUS_OPTIONS = [
   { value: "all", label: "All Status" },
-  { value: "Delivered", label: "Delivered" },
+  { value: "Confirmed", label: "Confirmed / Delivered" },
   { value: "Processing", label: "Processing" },
   { value: "Cancelled", label: "Cancelled" },
 ];
@@ -53,34 +60,110 @@ const SORT_OPTIONS = [
 
 export default function OrdersPage() {
   const router = useRouter();
-  const [selectedId, setSelectedId] = useState(orderRows[0].id);
+  const [liveOrders, setLiveOrders] = useState<any[]>([]);
+  const [selectedId, setSelectedId] = useState<string>("");
   const [panelOpen, setPanelOpen] = useState(true);
   const [statusFilter, setStatusFilter] = useState("all");
   const [sortKey, setSortKey] = useState("default");
   const { message, showToast } = useToast();
 
+  // Fetch live orders from backend API /api/orders
+  const fetchLiveOrders = async () => {
+    try {
+      const res = await fetch("/api/orders");
+      if (res.ok) {
+        const data = await res.json();
+        setLiveOrders(data);
+      }
+    } catch (err) {
+      console.error("Failed to fetch live orders:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchLiveOrders();
+    const interval = setInterval(fetchLiveOrders, 2000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Merge live orders from /api/orders with mock rows
+  const allOrders = useMemo(() => {
+    const formattedLive = liveOrders.map((o: any) => {
+      const dateObj = new Date(o.createdAt);
+      const formattedDate = dateObj.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+      const formattedTime = dateObj.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+      
+      let mappedStatus = "Processing";
+      if (o.status === "confirmed") mappedStatus = "Confirmed";
+      else if (o.status === "cancelled") mappedStatus = "Cancelled";
+      else if (o.status === "calling") mappedStatus = "Calling";
+
+      return {
+        id: o.id,
+        customerId: "CUST-LIVE",
+        customer: o.customerName || "Customer",
+        phone: o.customerPhone || "1001",
+        date: formattedDate,
+        time: formattedTime,
+        amount: o.total || 0,
+        status: mappedStatus as "Delivered" | "Processing" | "Cancelled",
+        source: "AI Call",
+        items: o.items || [],
+        rawOrder: o
+      };
+    });
+
+    return [...formattedLive, ...mockOrderRows];
+  }, [liveOrders]);
+
+  useEffect(() => {
+    if (!selectedId && allOrders.length > 0) {
+      setSelectedId(allOrders[0].id);
+    }
+  }, [allOrders, selectedId]);
+
   const visibleRows = useMemo(() => {
-    let rows = statusFilter === "all" ? orderRows : orderRows.filter((o) => o.status === statusFilter);
+    let rows = statusFilter === "all" ? allOrders : allOrders.filter((o) => o.status === statusFilter);
     rows = [...rows];
     if (sortKey === "oldest") rows.reverse();
     if (sortKey === "amount-high") rows.sort((a, b) => b.amount - a.amount);
     if (sortKey === "amount-low") rows.sort((a, b) => a.amount - b.amount);
     return rows;
-  }, [statusFilter, sortKey]);
+  }, [allOrders, statusFilter, sortKey]);
 
   const { page, setPage, pageCount, start, end } = usePagination(visibleRows.length, PAGE_SIZE);
   const pagedRows = visibleRows.slice(start - 1, end);
 
-  const selected = orderRows.find((o) => o.id === selectedId) ?? orderRows[0];
-  const detail = orderDetails[selected.id];
-  const customer = customerRows.find((c) => c.id === selected.customerId);
+  const selected = allOrders.find((o) => o.id === selectedId) ?? allOrders[0] ?? mockOrderRows[0];
+  const detail = mockOrderDetails[selected?.id] || {
+    subtotal: selected?.amount || 0,
+    discount: 0,
+    deliveryCharge: 50,
+    total: (selected?.amount || 0) + 50,
+    items: (selected as any)?.items ? (selected as any).items.map((i: any) => ({ name: i.name, qty: i.quantity, price: i.price, addedByAI: false })) : [],
+    timeline: [
+      { label: "Order Placed", date: selected?.date || "Today", time: selected?.time || "Now", tone: "done" },
+      { label: `AI Call Outcome: ${selected?.status}`, date: selected?.date || "Today", time: selected?.time || "Now", tone: selected?.status === "Cancelled" ? "cancelled" : "done" }
+    ]
+  };
 
-  const regularItems = detail.items.filter((i) => !i.addedByAI);
-  const aiItems = detail.items.filter((i) => i.addedByAI);
+  const customer = customerRows.find((c) => c.id === selected?.customerId) || {
+    id: "CUST-LIVE",
+    name: selected?.customer || "Customer",
+    email: "customer@gmail.com",
+    phone: selected?.phone || "1001",
+    location: "Dhanmandi, Dhaka",
+    ordersCount: 1,
+    spent: selected?.amount || 0,
+    avatarColor: "#2563EB"
+  };
+
+  const regularItems = detail.items.filter((i: any) => !i.addedByAI);
+  const aiItems = detail.items.filter((i: any) => i.addedByAI);
 
   const handlePrintInvoice = () => window.print();
 
-  const handleCancelOrder = (o: (typeof orderRows)[number]) => {
+  const handleCancelOrder = (o: any) => {
     if (o.status === "Cancelled") {
       showToast(`${o.id} is already cancelled.`);
       return;
@@ -101,7 +184,16 @@ export default function OrdersPage() {
       <div className={`grid grid-cols-1 gap-6 ${panelOpen ? "xl:grid-cols-5" : ""}`}>
         <Card className={`p-5 ${panelOpen ? "xl:col-span-3" : ""} overflow-hidden`}>
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <h2 className="text-lg font-semibold text-slate-900">All Orders</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-bold text-slate-900">All Orders</h2>
+              <button 
+                onClick={fetchLiveOrders} 
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition"
+                title="Refresh Orders"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+            </div>
             <div className="flex items-center gap-2">
               <SelectDropdown options={STATUS_OPTIONS} value={statusFilter} onChange={setStatusFilter} placeholder="All Status" />
               <DateRangeButton className="hidden md:flex px-3 py-2 text-xs font-semibold" />
@@ -149,7 +241,7 @@ export default function OrdersPage() {
                 {pagedRows.map((o, i) => (
                   <tr
                     key={o.id}
-                    className={`border-b border-slate-50 last:border-0 ${selected.id === o.id ? "bg-blue-50/40" : "hover:bg-slate-50/60"}`}
+                    className={`border-b border-slate-50 last:border-0 ${selected?.id === o.id ? "bg-blue-50/40" : "hover:bg-slate-50/60"}`}
                   >
                     <td className="py-3 pr-3 text-slate-400">{start + i}</td>
                     <td className="py-3 pr-3">
@@ -158,25 +250,25 @@ export default function OrdersPage() {
                           setSelectedId(o.id);
                           setPanelOpen(true);
                         }}
-                        className="font-semibold text-blue-600 hover:underline cursor-pointer whitespace-nowrap"
+                        className="font-bold text-blue-600 hover:underline cursor-pointer whitespace-nowrap"
                       >
                         {o.id}
                       </button>
                     </td>
-                    <td className="py-3 pr-3 text-slate-800 font-medium whitespace-nowrap">{o.customer}</td>
-                    <td className="py-3 pr-3 text-slate-500 text-xs whitespace-nowrap">{o.phone}</td>
+                    <td className="py-3 pr-3 text-slate-800 font-bold whitespace-nowrap">{o.customer}</td>
+                    <td className="py-3 pr-3 text-slate-500 font-mono text-xs whitespace-nowrap">{o.phone}</td>
                     <td className="py-3 pr-3 text-slate-500 text-xs whitespace-nowrap">
                       {o.date}
                       <br />
                       {o.time}
                     </td>
-                    <td className="py-3 pr-3 text-slate-800 font-medium whitespace-nowrap">৳{o.amount.toLocaleString()}</td>
+                    <td className="py-3 pr-3 text-slate-800 font-black whitespace-nowrap">৳{o.amount.toLocaleString()}</td>
                     <td className="py-3 pr-3">
-                      <StatusBadge label={o.status} tone={statusTone[o.status]} />
+                      <StatusBadge label={o.status} tone={statusTone[o.status] || "amber"} />
                     </td>
                     <td className="py-3 pr-3">
                       {o.source === "AI Call" ? (
-                        <Link href="/ai-calls" className="inline-flex items-center gap-0.5 text-xs font-semibold text-blue-600 hover:underline whitespace-nowrap">
+                        <Link href="/ai-calls" className="inline-flex items-center gap-0.5 text-xs font-bold text-blue-600 hover:underline whitespace-nowrap">
                           AI Call
                           <ChevronRight className="w-3 h-3" />
                         </Link>
@@ -217,10 +309,10 @@ export default function OrdersPage() {
           </div>
         </Card>
 
-        {panelOpen && (
+        {panelOpen && selected && (
           <Card className="xl:col-span-2 p-5 h-fit">
             <div className="flex items-center justify-between mb-1">
-              <h2 className="text-lg font-semibold text-slate-900">Order Details</h2>
+              <h2 className="text-lg font-extrabold text-slate-900">Order Details</h2>
               <button
                 onClick={() => setPanelOpen(false)}
                 className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 transition-colors cursor-pointer"
@@ -230,10 +322,10 @@ export default function OrdersPage() {
             </div>
 
             <div className="flex items-center justify-between mb-1 mt-3">
-              <h3 className="text-lg font-extrabold text-slate-900">{selected.id}</h3>
-              <StatusBadge label={selected.status} tone={statusTone[selected.status]} />
+              <h3 className="text-lg font-black text-slate-900">{selected.id}</h3>
+              <StatusBadge label={selected.status} tone={statusTone[selected.status] || "amber"} />
             </div>
-            <p className="text-xs text-slate-400 mb-5">
+            <p className="text-xs text-slate-400 mb-5 font-medium">
               {selected.date}, {selected.time} <span className="mx-1">•</span> {selected.source}
             </p>
 
@@ -242,14 +334,13 @@ export default function OrdersPage() {
               <div className="flex items-center justify-between gap-3 bg-slate-50/70 rounded-xl p-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <div
-                    className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0"
-                    style={{ backgroundColor: customer?.avatarColor ?? "#2563EB" }}
+                    className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0 bg-blue-600"
                   >
                     {selected.customer.charAt(0)}
                   </div>
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-800 truncate">{selected.customer}</p>
-                    <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                    <p className="text-sm font-bold text-slate-800 truncate">{selected.customer}</p>
+                    <p className="text-[11px] text-slate-500 font-mono flex items-center gap-1 mt-0.5">
                       <Phone className="w-3 h-3 text-slate-400" /> {selected.phone}
                     </p>
                     {customer && (
@@ -293,7 +384,7 @@ export default function OrdersPage() {
             </div>
 
             <div className="mb-5">
-              <h3 className="text-xs font-bold text-slate-700 mb-2">Order Items ({regularItems.length})</h3>
+              <h3 className="text-xs font-bold text-slate-700 mb-2">Order Items ({regularItems.length + aiItems.length})</h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
@@ -305,9 +396,9 @@ export default function OrdersPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {regularItems.map((item) => (
-                      <tr key={item.name} className="border-b border-slate-50 last:border-0">
-                        <td className="py-1.5 text-slate-700">{item.name}</td>
+                    {regularItems.map((item: any, idx: number) => (
+                      <tr key={idx} className="border-b border-slate-50 last:border-0">
+                        <td className="py-1.5 text-slate-700 font-medium">{item.name}</td>
                         <td className="py-1.5 text-slate-600 text-right">{item.qty}</td>
                         <td className="py-1.5 text-slate-600 text-right">৳{item.price.toLocaleString()}</td>
                         <td className="py-1.5 text-slate-800 font-medium text-right">৳{(item.qty * item.price).toLocaleString()}</td>
@@ -322,8 +413,8 @@ export default function OrdersPage() {
                   <p className="flex items-center gap-1.5 text-[11px] font-bold text-[#15803D] mb-1.5">
                     <Sparkles className="w-3 h-3" /> Added by AI Call
                   </p>
-                  {aiItems.map((item) => (
-                    <div key={item.name} className="flex items-center justify-between text-xs">
+                  {aiItems.map((item: any, idx: number) => (
+                    <div key={idx} className="flex items-center justify-between text-xs">
                       <span className="text-slate-700">{item.name}</span>
                       <span className="text-slate-600">
                         {item.qty} × ৳{item.price.toLocaleString()}
@@ -338,7 +429,7 @@ export default function OrdersPage() {
             <div className="mb-5">
               <h3 className="text-xs font-bold text-slate-700 mb-3">Order Status Timeline</h3>
               <div className="space-y-4">
-                {detail.timeline.map((step, i) => (
+                {detail.timeline.map((step: any, i: number) => (
                   <div key={i} className="flex gap-3 relative">
                     {i < detail.timeline.length - 1 && (
                       <span className="absolute left-[9px] top-5 bottom-[-16px] w-px bg-slate-200" />
@@ -349,7 +440,7 @@ export default function OrdersPage() {
                       <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0 bg-white" />
                     )}
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-800">{step.label}</p>
+                      <p className="text-xs font-bold text-slate-800">{step.label}</p>
                       <p className="text-[11px] text-slate-400">
                         {step.date}, {step.time}
                         {step.note && <span className="text-slate-400"> ({step.note})</span>}

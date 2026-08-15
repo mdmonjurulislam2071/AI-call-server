@@ -84,7 +84,12 @@ def trigger_call(req: TriggerCallRequest):
     tmp_path = f"/tmp/{filename}"
     final_path = os.path.join(CALL_FILE_DIR, filename)
 
-    content = f"""Channel: {CHANNEL_PREFIX}/{req.customer_phone}
+    if "Local" in CHANNEL_PREFIX:
+        channel_line = f"Channel: Local/{req.customer_phone}@dial-softphone/n"
+    else:
+        channel_line = f"Channel: {CHANNEL_PREFIX}/{req.customer_phone}"
+
+    content = f"""{channel_line}
 Context: outbound-calls
 Extension: s
 Priority: 1
@@ -106,9 +111,21 @@ Setvar: OTHER_OFFERS={encode_other_offers(req.other_offers)}
     import shutil
     with open(tmp_path, "w", encoding="utf-8") as f:
         f.write(content)
-    os.chmod(tmp_path, 0o666)
+    try:
+        shutil.chown(tmp_path, user="asterisk", group="asterisk")
+    except Exception:
+        pass
+    os.chmod(tmp_path, 0o777)
     os.rename(tmp_path, final_path)
-    os.chmod(final_path, 0o666)
+    try:
+        os.utime(final_path, None)
+    except Exception:
+        pass
+    try:
+        shutil.chown(final_path, user="asterisk", group="asterisk")
+    except Exception:
+        pass
+    os.chmod(final_path, 0o777)
 
     return {"status": "call_queued", "call_file": filename}
 

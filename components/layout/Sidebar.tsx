@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Users,
   ShoppingCart,
+  ShoppingBag,
   Package,
   Tag,
   PhoneCall,
@@ -20,6 +21,7 @@ import { useMobileNav } from "@/components/layout/MobileNavContext";
 import { AccountMenu } from "@/components/layout/AccountMenu";
 
 const NAV_ITEMS = [
+  { label: "Customer Store 🛍️", href: "/store", icon: ShoppingBag },
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Customers", href: "/customers", icon: Users },
   { label: "Orders", href: "/orders", icon: ShoppingCart },

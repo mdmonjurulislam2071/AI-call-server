@@ -32,8 +32,10 @@ export async function POST(req: NextRequest) {
     if (body.order_id) {
       if (body.outcome === "order_confirmed" || body.outcome === "upsell_accepted") {
         updateOrderStatus(body.order_id, "confirmed");
+      } else if (body.outcome === "order_cancelled" || body.outcome === "cancelled") {
+        updateOrderStatus(body.order_id, "cancelled");
       } else if (body.outcome === "declined") {
-        updateOrderStatus(body.order_id, "confirmed"); // মূল অর্ডার তো কনফার্মই থাকে, শুধু upsell না
+        updateOrderStatus(body.order_id, "confirmed");
       }
     }
   }
